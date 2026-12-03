@@ -5,8 +5,9 @@ live water temperature and servo position from an ESP32, with readings stored in
 [Neon](https://neon.tech) Postgres database.
 
 The page shows the latest reading, refreshed every 5 seconds, plus a table of the 20
-most recent readings. The °F/°C toggle applies to the water temperature; servo
-position is always in degrees.
+most recent readings. If no new reading arrives for 15 seconds it switches from
+"Live" to "No new data for …" so a quiet device is obvious. The °F/°C toggle applies
+to the water temperature; servo position is always in degrees.
 
 ## Run locally
 

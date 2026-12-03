@@ -6,6 +6,18 @@ import { formatTemperature, type Unit } from "@/lib/units";
 
 const POLL_MS = 5_000;
 const HISTORY_LIMIT = 20;
+const REQUEST_TIMEOUT_MS = 8_000;
+/** Three missed 5 s posts means the device has gone quiet. */
+const STALE_AFTER_SECONDS = 15;
+
+function formatAge(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h`;
+  return `${Math.floor(hours / 24)} d`;
+}
 
 function formatReadingTime(iso: string): string {
   const date = new Date(iso);
@@ -34,9 +46,14 @@ export default function SensorReadings() {
   const load = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
     try {
       const response = await fetch(`/api/readings?limit=${HISTORY_LIMIT}`, {
         cache: "no-store",
+        signal: controller.signal,
       });
       const body = await response.json();
       if (!response.ok) {
@@ -45,12 +62,17 @@ export default function SensorReadings() {
       setReadings(Array.isArray(body?.readings) ? body.readings : []);
       setError(undefined);
     } catch (loadError) {
+      const aborted =
+        loadError instanceof DOMException && loadError.name === "AbortError";
       setError(
-        loadError instanceof Error
-          ? loadError.message
-          : "Unable to load sensor readings.",
+        aborted
+          ? "The sensor feed timed out. Retrying…"
+          : loadError instanceof Error
+            ? loadError.message
+            : "Unable to load sensor readings.",
       );
     } finally {
+      clearTimeout(timeout);
       inFlight.current = false;
       setLoaded(true);
     }
@@ -62,7 +84,29 @@ export default function SensorReadings() {
     return () => clearInterval(id);
   }, [load]);
 
+  // Browsers throttle timers in background tabs. Refresh as soon as the tab
+  // comes back or the network returns so the panel is never showing stale
+  // values while visible.
+  useEffect(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    window.addEventListener("online", refreshIfVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+      window.removeEventListener("online", refreshIfVisible);
+    };
+  }, [load]);
+
   const latest = readings[0] ?? null;
+  const latestTime = latest ? new Date(latest.recordedAt).getTime() : null;
+  const ageSeconds =
+    latestTime !== null && Number.isFinite(latestTime)
+      ? Math.max(0, (Date.now() - latestTime) / 1000)
+      : null;
+  const stale = ageSeconds !== null && ageSeconds > STALE_AFTER_SECONDS;
 
   return (
     <main className="page">
@@ -108,14 +152,20 @@ export default function SensorReadings() {
         <p className={error ? "sensor-note sensor-error" : "sensor-note"}>
           {error ? (
             error
-          ) : latest ? (
+          ) : latest && ageSeconds !== null ? (
             <>
-              <span className="live">
+              <span className={stale ? "live stale" : "live"}>
                 <span className="live-dot" aria-hidden="true" />
-                Live
+                {stale ? "No new data" : "Live"}
               </span>
               <span>
-                · Received {formatReadingTime(latest.recordedAt)} · checking every 5 s
+                {stale
+                  ? `for ${formatAge(ageSeconds)} · last received ${formatReadingTime(
+                      latest.recordedAt,
+                    )}`
+                  : `· Received ${formatReadingTime(
+                      latest.recordedAt,
+                    )} · checking every 5 s`}
               </span>
             </>
           ) : loaded ? (
