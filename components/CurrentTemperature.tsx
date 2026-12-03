@@ -2,18 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { describeWeather, type CurrentWeather } from "@/lib/weather";
+import { formatTemperature, toUnit, type Unit } from "@/lib/units";
+import SensorReadings from "@/components/SensorReadings";
 
 const REFRESH_MS = 60_000;
-
-type Unit = "F" | "C";
-
-function toUnit(celsius: number, unit: Unit): number {
-  return unit === "F" ? (celsius * 9) / 5 + 32 : celsius;
-}
-
-function formatTemperature(celsius: number, unit: Unit): string {
-  return `${Math.round(toUnit(celsius, unit))}°`;
-}
 
 function formatWind(kph: number, unit: Unit): string {
   return unit === "F"
@@ -185,6 +177,8 @@ export default function CurrentTemperature({
             <span className="degrees">—</span>
           </div>
         )}
+
+        <SensorReadings unit={unit} />
 
         {error && (
           <p className="error" role="alert">
