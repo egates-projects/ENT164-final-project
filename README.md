@@ -1,11 +1,11 @@
 # ENT164 — Current Temperature
 
 A [Next.js](https://nextjs.org) app for [Vercel](https://vercel.com) that shows the
-current outdoor temperature for a location, and stores temperature/humidity readings
-posted by an ESP32 sensor in a [Neon](https://neon.tech) Postgres database.
+current outdoor temperature for a location, and stores water temperature and servo
+position readings posted by an ESP32 in a [Neon](https://neon.tech) Postgres database.
 
 - Outdoor weather: [Open-Meteo](https://open-meteo.com/), no API key needed.
-- Indoor readings: `POST /api/readings` → Neon → live on the dashboard every 5 s.
+- Water probe + servo: `POST /api/readings` → Neon → live on the dashboard every 5 s.
 
 ## Run locally
 
@@ -24,14 +24,17 @@ The dashboard polls the newest row every 5 seconds, shows it in the sensor panel
 and lists the 20 most recent readings in a table (newest first). Your ESP32 (or the
 included simulator) is what writes rows, also every 5 seconds.
 
+Readings live in the `water_readings` table. The earlier `readings` table (air
+temperature and humidity) is no longer used and can be dropped.
+
 ### API
 
 `POST /api/readings` — JSON body:
 
 ```json
 {
-  "temperature": 21.5,
-  "humidity": 48.2,
+  "water_temperature": 24.6,
+  "servo_position": 90,
   "unit": "c",
   "device": "esp32-lab"
 }
@@ -39,19 +42,22 @@ included simulator) is what writes rows, also every 5 seconds.
 
 | Field | Required | Notes |
 | --- | --- | --- |
-| `temperature` | yes | Number. °C by default; set `"unit": "f"` for °F. |
-| `humidity` | yes | Number, 0–100 (%). |
-| `unit` | no | `"c"` (default) or `"f"`. |
+| `water_temperature` | yes | Number from the probe. °C by default; set `"unit": "f"` for °F. |
+| `servo_position` | yes | Number, 0–180 degrees. |
+| `unit` | no | `"c"` (default) or `"f"` for the water temperature. |
 | `device` | no | Free-text id shown on the dashboard. Defaults to `esp32`. |
 
-Returns `201` with `{ "reading": { "id", "deviceId", "temperatureC", "humidity", "recordedAt" } }`.
+Aliases are accepted for convenience: `water_temp`/`temperature` for the first
+field, `servo`/`angle` for the second.
+
+Returns `201` with `{ "reading": { "id", "deviceId", "waterTempC", "servoPosition", "recordedAt" } }`.
 `GET /api/readings?limit=60` returns `{ "readings": [...] }`, newest first.
-Readings are stored in Celsius regardless of the unit you send.
+Water temperature is stored in Celsius regardless of the unit you send.
 
 If `READINGS_API_KEY` is set, POSTs must include it as `x-api-key: <key>` or
 `Authorization: Bearer <key>`; otherwise they get `401`.
 
-The `readings` table and its index are created automatically on first use. The same
+The table and its index are created automatically on first use. The same
 statements are in `db/schema.sql` if you prefer to apply them by hand.
 
 ### ESP32 sketch
@@ -63,7 +69,7 @@ statements are in `db/schema.sql` if you prefer to apply them by hand.
 const char *READINGS_URL = "https://YOUR-APP.vercel.app/api/readings";
 const char *API_KEY = "your-readings-api-key";  // leave "" if unset
 
-void postReading(float tempC, float humidity) {
+void postReading(float waterTempC, int servoPosition) {
   if (WiFi.status() != WL_CONNECTED) return;
 
   HTTPClient http;
@@ -71,8 +77,8 @@ void postReading(float tempC, float humidity) {
   http.addHeader("Content-Type", "application/json");
   if (strlen(API_KEY) > 0) http.addHeader("x-api-key", API_KEY);
 
-  String body = String("{\"temperature\":") + String(tempC, 1) +
-                ",\"humidity\":" + String(humidity, 1) +
+  String body = String("{\"water_temperature\":") + String(waterTempC, 1) +
+                ",\"servo_position\":" + String(servoPosition) +
                 ",\"unit\":\"c\",\"device\":\"esp32-lab\"}";
 
   int status = http.POST(body);
@@ -84,17 +90,21 @@ void loop() {
   static unsigned long last = 0;
   if (millis() - last >= 5000) {   // every 5 seconds
     last = millis();
-    postReading(readTemperatureC(), readHumidity());  // your sensor reads
+    postReading(readWaterTemperatureC(), servoPosition);  // your probe + servo
   }
 }
 ```
 
+`readWaterTemperatureC()` is your probe (for a DS18B20, read the sensor and return
+Celsius), and `servoPosition` is the angle you last commanded with
+`servo.write(...)`, in degrees.
+
 ### Test without the device
 
 ```bash
-npm run simulate                                        # random walk, every 5 s
-npm run simulate -- --temperature 23.4 --humidity 41 --once
-npm run simulate -- --temperature 74.1 --humidity 41 --unit f --once
+npm run simulate                                     # sweeping servo, every 5 s
+npm run simulate -- --water 24.6 --servo 90 --once
+npm run simulate -- --water 76.3 --servo 45 --unit f --once
 npm run simulate -- --url https://YOUR-APP.vercel.app/api/readings
 ```
 
@@ -113,9 +123,9 @@ npm run simulate -- --url https://YOUR-APP.vercel.app/api/readings
 | --- | --- |
 | `app/page.tsx` | Server component: loads the first outdoor reading at request time |
 | `components/CurrentTemperature.tsx` | Client UI: unit toggle, 60 s weather refresh, location search |
-| `components/SensorReadings.tsx` | Polls and displays the newest stored reading every 5 s |
+| `components/SensorReadings.tsx` | Polls the newest readings every 5 s, renders the panel and history table |
 | `app/api/temperature/route.ts` | Live outdoor weather JSON (`GET /api/temperature`) |
-| `app/api/readings/route.ts` | Sensor ingest and history (`POST` / `GET /api/readings`) |
+| `app/api/readings/route.ts` | Water temperature + servo ingest and history (`POST` / `GET /api/readings`) |
 | `lib/weather.ts` | Open-Meteo client, location resolution, WMO weather-code labels |
 | `lib/db.ts` | Neon serverless client, connection-string detection, auto schema |
 | `lib/readings.ts` | Validation, insert and query helpers |

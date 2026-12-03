@@ -83,15 +83,15 @@ export default function SensorReadings({ unit }: Props) {
       <div className="sensor-grid">
         <div className="sensor-item">
           <span className="sensor-value">
-            {latest ? formatTemperature(latest.temperatureC, unit) : "—"}
+            {latest ? formatTemperature(latest.waterTempC, unit) : "—"}
           </span>
-          <span className="sensor-label">Temperature</span>
+          <span className="sensor-label">Water temperature</span>
         </div>
         <div className="sensor-item">
           <span className="sensor-value">
-            {latest ? `${Math.round(latest.humidity)}%` : "—"}
+            {latest ? `${Math.round(latest.servoPosition)}°` : "—"}
           </span>
-          <span className="sensor-label">Humidity</span>
+          <span className="sensor-label">Servo position</span>
         </div>
       </div>
 
@@ -116,10 +116,10 @@ export default function SensorReadings({ unit }: Props) {
                 <tr>
                   <th scope="col">Time</th>
                   <th scope="col" className="numeric">
-                    Temp
+                    Water
                   </th>
                   <th scope="col" className="numeric">
-                    Humidity
+                    Servo
                   </th>
                   <th scope="col" className="device-column">
                     Device
@@ -131,9 +131,11 @@ export default function SensorReadings({ unit }: Props) {
                   <tr key={reading.id}>
                     <td className="time">{formatReadingTime(reading.recordedAt)}</td>
                     <td className="numeric">
-                      {formatTemperature(reading.temperatureC, unit, 1)}
+                      {formatTemperature(reading.waterTempC, unit, 1)}
                     </td>
-                    <td className="numeric">{Math.round(reading.humidity)}%</td>
+                    <td className="numeric">
+                      {Math.round(reading.servoPosition)}°
+                    </td>
                     <td className="device-column">{reading.deviceId}</td>
                   </tr>
                 ))}

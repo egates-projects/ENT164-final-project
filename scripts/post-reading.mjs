@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
- * Emulates the ESP32 while it is unplugged: POSTs a temperature and humidity
- * reading to the app every 5 seconds.
+ * Emulates the ESP32 while it is unplugged: POSTs a water temperature and
+ * servo position reading to the app every 5 seconds.
  *
  *   node scripts/post-reading.mjs
  *   node scripts/post-reading.mjs --url https://my-app.vercel.app/api/readings
- *   node scripts/post-reading.mjs --temperature 23.4 --humidity 41 --once
+ *   node scripts/post-reading.mjs --water 24.6 --servo 90 --once
  *
- * Config can also come from environment variables.
+ * Config can also come from environment variables (POST_WATER, POST_SERVO,
+ * POST_INTERVAL_SECONDS, READINGS_URL, READINGS_API_KEY).
  */
 
 const args = process.argv.slice(2);
@@ -30,29 +31,34 @@ const device = option("device") ?? "simulator";
 const once = args.includes("--once");
 const intervalSeconds =
   numberOption("interval", "POST_INTERVAL_SECONDS") ?? 5;
-
-const fixedTemperature = numberOption("temperature");
-const fixedHumidity = numberOption("humidity");
 const unit = (option("unit") ?? "c").toLowerCase();
 
-// Random-walk state, used for whichever values are not supplied.
-let temperature = 21.4;
-let humidity = 46;
+const fixedWater = numberOption("water");
+const fixedServo = numberOption("servo");
+
+// Random-walk water temperature and a sweeping servo, used for whichever
+// values are not supplied on the command line.
+let water = 24.2;
+let servo = 0;
+let servoStep = 15;
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
 
 function nextReading() {
-  if (fixedTemperature === undefined) {
-    temperature = Math.min(
-      32,
-      Math.max(15, temperature + (Math.random() - 0.5) * 0.6),
-    );
+  if (fixedWater === undefined) {
+    water = clamp(water + (Math.random() - 0.5) * 0.3, 18, 32);
   }
-  if (fixedHumidity === undefined) {
-    humidity = Math.min(85, Math.max(20, humidity + (Math.random() - 0.5) * 1.6));
+  if (fixedServo === undefined) {
+    if (servo >= 180) servoStep = -15;
+    if (servo <= 0) servoStep = 15;
+    servo = clamp(servo + servoStep, 0, 180);
   }
 
   return {
-    temperature: Number((fixedTemperature ?? temperature).toFixed(1)),
-    humidity: Number((fixedHumidity ?? humidity).toFixed(1)),
+    water_temperature: Number((fixedWater ?? water).toFixed(1)),
+    servo_position: Math.round(fixedServo ?? servo),
   };
 }
 
@@ -68,8 +74,8 @@ async function send() {
       method: "POST",
       headers,
       body: JSON.stringify({
-        temperature: reading.temperature,
-        humidity: reading.humidity,
+        water_temperature: reading.water_temperature,
+        servo_position: reading.servo_position,
         unit,
         device,
       }),
@@ -78,7 +84,7 @@ async function send() {
     const text = await response.text();
     if (response.ok) {
       console.log(
-        `↑ ${reading.temperature}°${unit.toUpperCase()} / ${reading.humidity}% → ${response.status} ${text}`,
+        `↑ ${reading.water_temperature}°${unit.toUpperCase()} water / ${reading.servo_position}° servo → ${response.status} ${text}`,
       );
     } else {
       console.error(`✗ ${response.status} ${text}`);

@@ -43,9 +43,7 @@ export default function CurrentTemperature({
   const [error, setError] = useState<string | undefined>(initialError);
   const [unit, setUnit] = useState<Unit>("F");
   const [refreshing, setRefreshing] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<number | null>(
-    initialError ? null : Date.now(),
-  );
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -72,11 +70,13 @@ export default function CurrentTemperature({
   }, []);
 
   useEffect(() => {
+    // Set after mount so the server and client render the same text.
+    if (initialWeather) setLastUpdated(Date.now());
     timer.current = setInterval(refresh, REFRESH_MS);
     return () => {
       if (timer.current) clearInterval(timer.current);
     };
-  }, [refresh]);
+  }, [initialWeather, refresh]);
 
   const condition = useMemo(
     () => (weather ? describeWeather(weather.weatherCode) : null),

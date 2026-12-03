@@ -3,24 +3,29 @@ import { ensureSchema, getSql } from "@/lib/db";
 export type Reading = {
   id: number;
   deviceId: string;
-  temperatureC: number;
-  humidity: number;
+  /** Water temperature reported by the probe, in Celsius. */
+  waterTempC: number;
+  /** Commanded servo angle in degrees (0–180). */
+  servoPosition: number;
   /** ISO 8601 timestamp, always UTC. */
   recordedAt: string;
 };
 
 export type NewReading = {
   deviceId: string;
-  temperatureC: number;
-  humidity: number;
+  waterTempC: number;
+  servoPosition: number;
 };
 
 export const MAX_LIMIT = 500;
 export const DEFAULT_LIMIT = 60;
 
-/** Temperature range accepted for a stored reading, in Celsius. */
-const MIN_TEMPERATURE_C = -90;
-const MAX_TEMPERATURE_C = 60;
+/** Plausible range for a water probe, in Celsius. */
+const MIN_WATER_TEMP_C = -10;
+const MAX_WATER_TEMP_C = 110;
+
+export const MIN_SERVO_POSITION = 0;
+export const MAX_SERVO_POSITION = 180;
 
 type ParseResult =
   | { ok: true; value: NewReading }
@@ -36,37 +41,48 @@ function readNumber(value: unknown): number | undefined {
 }
 
 /**
- * Validate a POST body. Accepts `temperature`/`temperature_c` and
- * `humidity`/`humidity_pct`, plus an optional `unit` ("c" or "f") and
- * `device` id. Values are normalised to Celsius before storage.
+ * Validate a POST body. Accepts `water_temperature` (or `water_temp` /
+ * `temperature`) and `servo_position` (or `servo` / `angle`), plus an optional
+ * `unit` ("c" or "f", for the water probe) and `device` id. Water temperature
+ * is normalised to Celsius before storage; the servo stays in degrees.
  */
 export function parseReading(body: unknown): ParseResult {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return {
       ok: false,
-      error: "Send a JSON object with temperature and humidity.",
+      error:
+        "Send a JSON object with water_temperature and servo_position.",
     };
   }
 
   const record = body as Record<string, unknown>;
-  const rawTemperature = readNumber(
-    record.temperature ?? record.temperature_c ?? record.temperatureC ?? record.temp,
+  const rawWaterTemp = readNumber(
+    record.water_temperature ??
+      record.waterTemperature ??
+      record.water_temp ??
+      record.waterTemp ??
+      record.temperature ??
+      record.temperature_c,
   );
-  const humidity = readNumber(
-    record.humidity ?? record.humidity_pct ?? record.humidityPct,
+  const servoPosition = readNumber(
+    record.servo_position ??
+      record.servoPosition ??
+      record.servo ??
+      record.position ??
+      record.angle,
   );
 
-  if (rawTemperature === undefined) {
+  if (rawWaterTemp === undefined) {
     return {
       ok: false,
       error:
-        'temperature is required and must be a number, e.g. {"temperature": 21.5, "humidity": 48}.',
+        'water_temperature is required and must be a number, e.g. {"water_temperature": 24.6, "servo_position": 90}.',
     };
   }
-  if (humidity === undefined) {
+  if (servoPosition === undefined) {
     return {
       ok: false,
-      error: "humidity is required and must be a number between 0 and 100.",
+      error: `servo_position is required and must be a number between ${MIN_SERVO_POSITION} and ${MAX_SERVO_POSITION} degrees.`,
     };
   }
 
@@ -74,20 +90,23 @@ export function parseReading(body: unknown): ParseResult {
   if (!["c", "celsius", "f", "fahrenheit"].includes(unit)) {
     return { ok: false, error: 'unit must be "c" or "f".' };
   }
-  const temperatureC =
+  const waterTempC =
     unit === "f" || unit === "fahrenheit"
-      ? ((rawTemperature - 32) * 5) / 9
-      : rawTemperature;
+      ? ((rawWaterTemp - 32) * 5) / 9
+      : rawWaterTemp;
 
-  if (temperatureC < MIN_TEMPERATURE_C || temperatureC > MAX_TEMPERATURE_C) {
+  if (waterTempC < MIN_WATER_TEMP_C || waterTempC > MAX_WATER_TEMP_C) {
     return {
       ok: false,
-      error: `temperature must be between ${MIN_TEMPERATURE_C} and ${MAX_TEMPERATURE_C} °C (or the Fahrenheit equivalent).`,
+      error: `water_temperature must be between ${MIN_WATER_TEMP_C} and ${MAX_WATER_TEMP_C} °C (or the Fahrenheit equivalent).`,
     };
   }
 
-  if (humidity < 0 || humidity > 100) {
-    return { ok: false, error: "humidity must be between 0 and 100." };
+  if (servoPosition < MIN_SERVO_POSITION || servoPosition > MAX_SERVO_POSITION) {
+    return {
+      ok: false,
+      error: `servo_position must be between ${MIN_SERVO_POSITION} and ${MAX_SERVO_POSITION} degrees.`,
+    };
   }
 
   const rawDevice = record.device ?? record.device_id ?? record.deviceId;
@@ -100,8 +119,8 @@ export function parseReading(body: unknown): ParseResult {
     ok: true,
     value: {
       deviceId,
-      temperatureC: Number(temperatureC.toFixed(2)),
-      humidity: Number(humidity.toFixed(2)),
+      waterTempC: Number(waterTempC.toFixed(2)),
+      servoPosition: Number(servoPosition.toFixed(1)),
     },
   };
 }
@@ -115,8 +134,8 @@ export function parseLimit(value: string | null): number {
 type ReadingRow = {
   id: number | string;
   device_id: string;
-  temperature_c: number | string;
-  humidity_pct: number | string;
+  water_temp_c: number | string;
+  servo_position: number | string;
   recorded_at: string | Date;
 };
 
@@ -124,8 +143,8 @@ function toReading(row: ReadingRow): Reading {
   return {
     id: Number(row.id),
     deviceId: row.device_id,
-    temperatureC: Number(row.temperature_c),
-    humidity: Number(row.humidity_pct),
+    waterTempC: Number(row.water_temp_c),
+    servoPosition: Number(row.servo_position),
     recordedAt: new Date(row.recorded_at).toISOString(),
   };
 }
@@ -135,9 +154,9 @@ export async function addReading(input: NewReading): Promise<Reading> {
   const sql = getSql();
 
   const rows = (await sql`
-    insert into readings (device_id, temperature_c, humidity_pct)
-    values (${input.deviceId}, ${input.temperatureC}, ${input.humidity})
-    returning id, device_id, temperature_c, humidity_pct, recorded_at
+    insert into water_readings (device_id, water_temp_c, servo_position)
+    values (${input.deviceId}, ${input.waterTempC}, ${input.servoPosition})
+    returning id, device_id, water_temp_c, servo_position, recorded_at
   `) as ReadingRow[];
 
   return toReading(rows[0]);
@@ -149,8 +168,8 @@ export async function listReadings(limit = DEFAULT_LIMIT): Promise<Reading[]> {
   const sql = getSql();
 
   const rows = (await sql`
-    select id, device_id, temperature_c, humidity_pct, recorded_at
-    from readings
+    select id, device_id, water_temp_c, servo_position, recorded_at
+    from water_readings
     order by recorded_at desc, id desc
     limit ${limit}
   `) as ReadingRow[];

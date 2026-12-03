@@ -57,17 +57,17 @@ export async function ensureSchema(): Promise<void> {
   if (!schemaReady) {
     schemaReady = (async () => {
       await sql`
-        create table if not exists readings (
+        create table if not exists water_readings (
           id integer generated always as identity primary key,
           device_id text not null default 'esp32',
-          temperature_c double precision not null,
-          humidity_pct double precision not null,
+          water_temp_c double precision not null,
+          servo_position double precision not null,
           recorded_at timestamptz not null default now()
         )
       `;
       await sql`
-        create index if not exists readings_recorded_at_idx
-          on readings (recorded_at desc, id desc)
+        create index if not exists water_readings_recorded_at_idx
+          on water_readings (recorded_at desc, id desc)
       `;
     })().catch((error) => {
       schemaReady = null;
