@@ -1,11 +1,12 @@
-# ENT164 — Current Temperature
+# ENT164 — Water Sensor
 
-A [Next.js](https://nextjs.org) app for [Vercel](https://vercel.com) that shows the
-current outdoor temperature for a location, and stores water temperature and servo
-position readings posted by an ESP32 in a [Neon](https://neon.tech) Postgres database.
+A [Next.js](https://nextjs.org) dashboard for [Vercel](https://vercel.com) that shows
+live water temperature and servo position from an ESP32, with readings stored in a
+[Neon](https://neon.tech) Postgres database.
 
-- Outdoor weather: [Open-Meteo](https://open-meteo.com/), no API key needed.
-- Water probe + servo: `POST /api/readings` → Neon → live on the dashboard every 5 s.
+The page shows the latest reading, refreshed every 5 seconds, plus a table of the 20
+most recent readings. The °F/°C toggle applies to the water temperature; servo
+position is always in degrees.
 
 ## Run locally
 
@@ -18,16 +19,7 @@ npm run dev                  # http://localhost:3000
 If you are not using Vercel locally, put `DATABASE_URL` in `.env.local` yourself.
 See `.env.example` for every variable.
 
-## Storing sensor readings
-
-The dashboard polls the newest row every 5 seconds, shows it in the sensor panel,
-and lists the 20 most recent readings in a table (newest first). Your ESP32 (or the
-included simulator) is what writes rows, also every 5 seconds.
-
-Readings live in the `water_readings` table. The earlier `readings` table (air
-temperature and humidity) is no longer used and can be dropped.
-
-### API
+## API
 
 `POST /api/readings` — JSON body:
 
@@ -50,17 +42,20 @@ temperature and humidity) is no longer used and can be dropped.
 Aliases are accepted for convenience: `water_temp`/`temperature` for the first
 field, `servo`/`angle` for the second.
 
-Returns `201` with `{ "reading": { "id", "deviceId", "waterTempC", "servoPosition", "recordedAt" } }`.
+Returns `201` with
+`{ "reading": { "id", "deviceId", "waterTempC", "servoPosition", "recordedAt" } }`.
 `GET /api/readings?limit=60` returns `{ "readings": [...] }`, newest first.
 Water temperature is stored in Celsius regardless of the unit you send.
 
 If `READINGS_API_KEY` is set, POSTs must include it as `x-api-key: <key>` or
 `Authorization: Bearer <key>`; otherwise they get `401`.
 
-The table and its index are created automatically on first use. The same
-statements are in `db/schema.sql` if you prefer to apply them by hand.
+The `water_readings` table and its index are created automatically on first use.
+The same statements are in `db/schema.sql` if you prefer to apply them by hand.
+An older `readings` table (air temperature and humidity) is no longer used and can
+be dropped.
 
-### ESP32 sketch
+## ESP32 sketch
 
 ```cpp
 #include <WiFi.h>
@@ -99,7 +94,7 @@ void loop() {
 Celsius), and `servoPosition` is the angle you last commanded with
 `servo.write(...)`, in degrees.
 
-### Test without the device
+## Test without the device
 
 ```bash
 npm run simulate                                     # sweeping servo, every 5 s
@@ -113,30 +108,17 @@ npm run simulate -- --url https://YOUR-APP.vercel.app/api/readings
 1. Import this repository at <https://vercel.com/new> (Next.js is detected).
 2. Add the Neon database from the Vercel Marketplace (Storage → Neon) so
    `DATABASE_URL` is injected, or set it manually.
-3. Optionally set `WEATHER_PLACE`, `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`,
-   `READINGS_API_KEY`.
+3. Optionally set `READINGS_API_KEY`.
 4. Deploy, then point the ESP32 at `https://<your-app>/api/readings`.
 
 ## How it works
 
 | Path | Purpose |
 | --- | --- |
-| `app/page.tsx` | Server component: loads the first outdoor reading at request time |
-| `components/CurrentTemperature.tsx` | Client UI: unit toggle, 60 s weather refresh, location search |
-| `components/SensorReadings.tsx` | Polls the newest readings every 5 s, renders the panel and history table |
-| `app/api/temperature/route.ts` | Live outdoor weather JSON (`GET /api/temperature`) |
+| `app/page.tsx` | Renders the dashboard |
+| `components/SensorReadings.tsx` | Polls readings every 5 s, renders the tiles and history table |
 | `app/api/readings/route.ts` | Water temperature + servo ingest and history (`POST` / `GET /api/readings`) |
-| `lib/weather.ts` | Open-Meteo client, location resolution, WMO weather-code labels |
 | `lib/db.ts` | Neon serverless client, connection-string detection, auto schema |
 | `lib/readings.ts` | Validation, insert and query helpers |
+| `lib/units.ts` | °F/°C conversion and formatting |
 | `scripts/post-reading.mjs` | ESP32 stand-in that posts every 5 seconds |
-
-The page is rendered dynamically, so every visit and refresh hits the live weather
-API instead of a stale build-time snapshot.
-
-### Options
-
-- Default location: `WEATHER_PLACE`, `WEATHER_LATITUDE`, `WEATHER_LONGITUDE`.
-- Any location by URL: `/?lat=42.36&lon=-71.06&place=Boston`.
-- The "Check another place" box geocodes a city name with Open-Meteo and reloads
-  the page for it.

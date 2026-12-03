@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Current Temperature",
+  title: "Water Sensor",
   description:
-    "A live, auto-refreshing readout of the current temperature for any location.",
+    "Live water temperature and servo position readings from the ESP32.",
 };
 
 export const viewport: Viewport = {
