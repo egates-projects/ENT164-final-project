@@ -20,8 +20,9 @@ See `.env.example` for every variable.
 
 ## Storing sensor readings
 
-The dashboard polls the newest row every 5 seconds. Your ESP32 (or the included
-simulator) is what writes rows, also every 5 seconds.
+The dashboard polls the newest row every 5 seconds, shows it in the sensor panel,
+and lists the 20 most recent readings in a table (newest first). Your ESP32 (or the
+included simulator) is what writes rows, also every 5 seconds.
 
 ### API
 

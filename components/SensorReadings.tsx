@@ -5,25 +5,31 @@ import type { Reading } from "@/lib/readings";
 import { formatTemperature, type Unit } from "@/lib/units";
 
 const POLL_MS = 5_000;
+const HISTORY_LIMIT = 20;
 
 type Props = {
   unit: Unit;
 };
 
-function formatReceived(iso: string): string {
+function formatReadingTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+
+  const sameDay = date.toDateString() === new Date().toDateString();
   try {
     return new Intl.DateTimeFormat("en-US", {
+      ...(sameDay ? {} : { month: "short", day: "numeric" }),
       hour: "numeric",
       minute: "2-digit",
       second: "2-digit",
-    }).format(new Date(iso));
+    }).format(date);
   } catch {
     return iso;
   }
 }
 
 export default function SensorReadings({ unit }: Props) {
-  const [latest, setLatest] = useState<Reading | null>(null);
+  const [readings, setReadings] = useState<Reading[]>([]);
   const [error, setError] = useState<string>();
   const [loaded, setLoaded] = useState(false);
   const inFlight = useRef(false);
@@ -32,15 +38,14 @@ export default function SensorReadings({ unit }: Props) {
     if (inFlight.current) return;
     inFlight.current = true;
     try {
-      const response = await fetch("/api/readings?limit=1", {
+      const response = await fetch(`/api/readings?limit=${HISTORY_LIMIT}`, {
         cache: "no-store",
       });
       const body = await response.json();
       if (!response.ok) {
         throw new Error(body?.error ?? "Unable to load sensor readings.");
       }
-      const readings = Array.isArray(body?.readings) ? body.readings : [];
-      setLatest(readings[0] ?? null);
+      setReadings(Array.isArray(body?.readings) ? body.readings : []);
       setError(undefined);
     } catch (loadError) {
       setError(
@@ -59,6 +64,8 @@ export default function SensorReadings({ unit }: Props) {
     const id = setInterval(load, POLL_MS);
     return () => clearInterval(id);
   }, [load]);
+
+  const latest = readings[0] ?? null;
 
   return (
     <section className="sensor" aria-labelledby="sensor-heading">
@@ -92,11 +99,52 @@ export default function SensorReadings({ unit }: Props) {
         {error
           ? error
           : latest
-            ? `Received ${formatReceived(latest.recordedAt)} · checking every 5 s`
+            ? `Received ${formatReadingTime(latest.recordedAt)} · checking every 5 s`
             : loaded
               ? "Waiting for the first reading from the device."
               : "Connecting to the sensor feed…"}
       </p>
+
+      {readings.length > 0 && (
+        <div className="history">
+          <div className="history-scroll">
+            <table>
+              <caption className="visually-hidden">
+                Recent sensor readings, newest first
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Time</th>
+                  <th scope="col" className="numeric">
+                    Temp
+                  </th>
+                  <th scope="col" className="numeric">
+                    Humidity
+                  </th>
+                  <th scope="col" className="device-column">
+                    Device
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {readings.map((reading) => (
+                  <tr key={reading.id}>
+                    <td className="time">{formatReadingTime(reading.recordedAt)}</td>
+                    <td className="numeric">
+                      {formatTemperature(reading.temperatureC, unit, 1)}
+                    </td>
+                    <td className="numeric">{Math.round(reading.humidity)}%</td>
+                    <td className="device-column">{reading.deviceId}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="history-note">
+            Showing the {readings.length} most recent readings
+          </p>
+        </div>
+      )}
     </section>
   );
 }
